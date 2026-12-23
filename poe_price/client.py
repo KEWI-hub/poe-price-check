@@ -67,7 +67,7 @@ ALL_TYPES: tuple[str, ...] = EXCHANGE_TYPES + UNIQUE_TYPES
 
 # บอกชื่อโปรแกรมตรง ๆ ทุกที่ที่ต่อ (ไม่ปลอมเป็นเบราว์เซอร์) — เจ้าของเว็บจะได้รู้ว่าใครเรียก
 # และติดต่อได้. ลองกับ poe.ninja แล้ว (ธ.ค. 2026) ได้ข้อมูลครบทุกหมวด ไม่ต้องมี Referer.
-USER_AGENT = f"PoePriceCheck/{__version__} (+https://github.com/nokranger/poe-price-check)"
+USER_AGENT = f"PoePriceCheck/{__version__} (+https://github.com/KEWI-hub/poe-price-check)"
 _HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/json"}
 
 
