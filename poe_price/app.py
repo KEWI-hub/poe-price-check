@@ -39,6 +39,8 @@ _CURRENCIES = ("divine", "exalted", "chaos")
 
 _POPUP_SECONDS = 15  # ป้าย Ctrl+C หายเองใน
 _STATUS_SECONDS = 10  # ข้อความสถานะหายเองใน (จอว่าง = ซ่อนหน้าต่าง overlay ไม่กิน GPU)
+_NOTICE_SECONDS = 30  # ข้อความที่ผู้ใช้ต้องได้เห็น (พร้อม / คำเตือน / เปลี่ยนลีก) — เผื่อเวลาสลับจอเข้าเกม
+_NOTICES = ("พร้อม!", "⚠", "ลีก ")
 _ICON_KEEP_SECONDS = 180  # ไม่ได้กดจำรูปนานเท่านี้ = คืน RAM ของคลังไอคอน (~40 MB, โหลดใหม่ <1 วิ)
 
 
@@ -122,9 +124,9 @@ class App:
         self.queue.put(("leagues", index.names))
         old = self.repo.league
         new = index.successor(old)
-        if new is None:
+        # ผู้ใช้อาจเพิ่งเลือกลีกอื่นใน Settings — ย้ายเฉพาะเมื่อยังใช้ลีกเดิมอยู่
+        if new is None or not self.repo.switch_league(old, new):
             return None
-        self.repo.league = new
         self.queue.put(("league_switched", (old, new)))
         return old
 
@@ -136,11 +138,13 @@ class App:
             text = (f"พร้อม! ได้ราคา {n} รายการ (ลีก {league}) — {c.toggle_key} แสดง/ซ่อน · "
                     f"{c.currency_key} หน่วยเงิน · {c.settings_key} ตั้งค่า")
         else:
-            text = (f"ดึงราคาลีก {league} ไม่ได้ (เช็คเน็ต/ชื่อลีก) — จะลองใหม่ให้เอง "
+            text = (f"⚠ ดึงราคาลีก {league} ไม่ได้ (เช็คเน็ต/ชื่อลีก) — จะลองใหม่ให้เอง "
                     f"หรือกด {c.settings_key} → 'ดึงราคาใหม่ตอนนี้'")
         if switched_from:
             text = f"ลีก {switched_from} จบแล้ว → เปลี่ยนเป็น {league} ให้อัตโนมัติ · {text}"
-        return text
+        # ต้องพ่วงคำเตือนปุ่มไว้ด้วย ไม่งั้น "พร้อม!" ทับคำเตือนหายไปก่อนผู้ใช้ทันเห็น
+        warning = self._hotkey_warning()
+        return f"⚠ {warning} · {text}" if warning else text
 
     def _start_hotkeys(self) -> None:
         """สร้าง+เริ่ม HotkeyListener จากปุ่มใน config (เรียกซ้ำได้ตอนเปลี่ยนปุ่ม)."""
@@ -165,17 +169,24 @@ class App:
         self.overlay.root.after(900, self._warn_failed_hotkeys)
 
     def _warn_failed_hotkeys(self) -> None:
+        warning = self._hotkey_warning()
+        if warning:
+            self._status(f"⚠ {warning}")
+
+    def _hotkey_warning(self) -> str:
+        """ข้อความบอกปุ่มที่จองไม่ได้ ("" = จองได้ครบ)."""
         hk = self._hotkeys
         if hk is None or not hk.wait_ready(0):
-            return
+            return ""
         names = {
             _HK_TOGGLE: self.config.toggle_key, _HK_CURRENCY: self.config.currency_key,
             _HK_ICONS: self.config.icon_key, _HK_SETTINGS: self.config.settings_key, _HK_QUIT: "Ctrl+Alt+Q",
         }
         bad = [names.get(i, str(i)) for i in sorted(hk.failed)]
-        if bad:
-            self._status("ปุ่มลัดถูกโปรแกรมอื่นใช้อยู่: " + ", ".join(bad)
-                         + " — เปิดไฟล์ Settings ในโฟลเดอร์โปรแกรม แล้วเปลี่ยนปุ่ม")
+        if not bad:
+            return ""
+        return ("ปุ่มลัดถูกโปรแกรมอื่นใช้อยู่: " + ", ".join(bad)
+                + " — เปิดไฟล์ Settings ในโฟลเดอร์โปรแกรม แล้วเปลี่ยนปุ่ม")
 
     def stop(self) -> None:
         self._running = False
@@ -249,6 +260,8 @@ class App:
                 self._render_popup()
         elif action == "league_switched":
             old, new = payload
+            if self._showing:
+                self._hide_all()  # ราคาที่โชว์อยู่เป็นของลีกเก่า
             if self.config.league == old:  # ผู้ใช้ไม่ได้เปลี่ยนลีกเองระหว่างนั้น
                 self.config.league = new
                 self._save_config()
@@ -259,7 +272,7 @@ class App:
             self.config.save()
         except OSError as exc:
             print(f"[config] {exc!r}")
-            self.queue.put(("status", f"บันทึกการตั้งค่าลงไฟล์ไม่ได้: {exc}"))
+            self.queue.put(("status", f"⚠ บันทึกการตั้งค่าลงไฟล์ไม่ได้: {exc}"))
 
     # ---- actions -----------------------------------------------------------
 
@@ -379,6 +392,7 @@ class App:
             self._start_hotkeys()  # ลงทะเบียนปุ่มใหม่
         if league_changed:
             self.repo.league = c.league
+            self._hide_all()  # ราคาที่โชว์อยู่เป็นของลีกเก่า
             self._refresh_now()
         elif self._popup is not None:
             self._render_popup()
@@ -416,7 +430,7 @@ class App:
             return self._ready_text(None)
         if snap.failed and len(snap.failed) == len(self.repo.types):
             at = time.strftime("%H:%M", time.localtime(snap.fetched_at))
-            return f"ดึงราคาใหม่ไม่ได้ (เช็คเน็ต) — ใช้ราคาเดิมเมื่อ {at} ไปก่อน จะลองใหม่ให้เอง"
+            return f"⚠ ดึงราคาใหม่ไม่ได้ (เช็คเน็ต) — ใช้ราคาเดิมเมื่อ {at} ไปก่อน จะลองใหม่ให้เอง"
         partial = f" · พลาด {len(snap.failed)} หมวด จะลองใหม่ให้เอง" if snap.failed else ""
         return (f"ดึงราคาใหม่แล้ว ({snap.item_count} รายการ, ลีก {self.repo.league}){partial} — "
                 f"{self.config.toggle_key} แสดงราคา")
@@ -427,6 +441,7 @@ class App:
         """เช็คเลขลำดับ clipboard ทุก 150ms (ถูกมาก ไม่ต้องเปิด clipboard). เปลี่ยน = ผู้เล่นก๊อปอะไรมา."""
         try:
             if self.config.clipboard_mode:
+                from .capture import game_in_foreground
                 from .clipboard import clipboard_sequence
 
                 seq = clipboard_sequence()
@@ -434,7 +449,8 @@ class App:
                     self._clip_seq = seq      # ของที่ค้างใน clipboard ก่อนเปิดโหมด ไม่ต้องตีราคา
                 elif seq != self._clip_seq:
                     self._clip_seq = seq
-                    self._on_clipboard()
+                    if game_in_foreground():  # ของที่ก๊อปจากโปรแกรมอื่น ไม่เปิดดูเลย
+                        self._on_clipboard()
             else:
                 self._clip_seq = None
         except Exception as exc:  # พังแล้วต้องไม่หยุดวน
@@ -714,7 +730,8 @@ class App:
             self.overlay.root.after_cancel(self._status_timer)
             self._status_timer = None
         if not text.startswith("กำลัง"):
-            self._status_timer = self.overlay.root.after(_STATUS_SECONDS * 1000, self._fade_status)
+            seconds = _NOTICE_SECONDS if text.startswith(_NOTICES) else _STATUS_SECONDS
+            self._status_timer = self.overlay.root.after(seconds * 1000, self._fade_status)
 
     def _fade_status(self) -> None:
         self._status_timer = None

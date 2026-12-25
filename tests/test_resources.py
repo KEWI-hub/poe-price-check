@@ -87,9 +87,19 @@ def make_app() -> App:
 class ReleaseTests(unittest.TestCase):
     def test_status_fades_so_overlay_can_hide(self):
         app = make_app()
-        app._status("พร้อม!")
+        app._status("ซ่อนแล้ว")
         app.overlay.root.advance(app_module._STATUS_SECONDS)
         app.overlay.clear_status.assert_called_once()
+
+    def test_messages_the_user_must_see_stay_longer(self):
+        for text in ("พร้อม! ได้ราคา", "⚠ ปุ่มลัดถูกโปรแกรมอื่นใช้อยู่: F8", "ลีก A จบแล้ว"):
+            with self.subTest(text=text):
+                app = make_app()
+                app._status(text)
+                app.overlay.root.advance(app_module._STATUS_SECONDS)
+                app.overlay.clear_status.assert_not_called()
+                app.overlay.root.advance(app_module._NOTICE_SECONDS - app_module._STATUS_SECONDS)
+                app.overlay.clear_status.assert_called_once()
 
     def test_progress_status_stays_until_there_is_a_result(self):
         app = make_app()

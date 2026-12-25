@@ -62,7 +62,7 @@ def make_app() -> App:
     app.overlay = mock.Mock()
     app.queue = queue.Queue()
     app._running, app._settings_event = True, None
-    app._popup = app._icon_rows = app._last_rows = None
+    app._popup = app._icon_rows = app._last_rows = app._hotkeys = None
     app._showing = app._no_prices = False
     app.shown = []
     app._status = app.shown.append

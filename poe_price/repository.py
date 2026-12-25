@@ -64,13 +64,25 @@ class PriceRepository:
     def league(self, value: str) -> None:
         """เปลี่ยนลีก = ล้างราคาเดิมทันที — ไม่มีราคา ดีกว่าโชว์ราคาผิดลีก."""
         with self._lock:
-            if value == self._league:
-                return
-            self._league = value
-            self._parts = {}
-            self._failed = set()
-            self._snapshot = _EMPTY
-            self._retries = 0
+            self._set_league(value)
+
+    def switch_league(self, old: str, new: str) -> bool:
+        """ย้ายจาก old ไป new เฉพาะเมื่อยังใช้ old อยู่. คืน False = มีคนเปลี่ยนไปแล้ว ไม่ทับให้."""
+        with self._lock:
+            if self._league != old:
+                return False
+            self._set_league(new)
+            return True
+
+    def _set_league(self, league: str) -> None:
+        """(เรียกตอนถือ lock อยู่)"""
+        if league == self._league:
+            return
+        self._league = league
+        self._parts = {}
+        self._failed = set()
+        self._snapshot = _EMPTY
+        self._retries = 0
 
     # ---- อ่านสถานะ (thread-safe) -------------------------------------------
 
@@ -105,7 +117,13 @@ class PriceRepository:
         """ดึงทุก type แบบขนาน (หรือเฉพาะ only), merge, แล้ว publish snapshot ใหม่.
 
         type ไหนพลาดจะใช้ราคาเดิมของ type นั้น (ลีกเดียวกัน) และมีชื่ออยู่ใน snapshot.failed.
-        คืน snapshot ปัจจุบัน — ถ้าลีกถูกเปลี่ยนระหว่างดึง ผลรอบนี้จะถูกทิ้ง."""
+        ลีกเปลี่ยนระหว่างดึง = ทิ้งผล แล้วดึงของลีกใหม่ให้ครบแทน. คืน snapshot ปัจจุบัน."""
+        while (snapshot := self._fetch_once(only)) is None:
+            only = None
+        return snapshot
+
+    def _fetch_once(self, only: tuple[str, ...] | None) -> PriceSnapshot | None:
+        """ดึงหนึ่งรอบ. None = ลีกถูกเปลี่ยนระหว่างดึง ผลรอบนี้ใช้ไม่ได้."""
         types = only if only is not None else self.types
         with self._lock:
             league = self._league
@@ -118,8 +136,8 @@ class PriceRepository:
 
         with self._lock:
             if league != self._league:
-                print(f"[PriceRepository] dropped late result of league {league!r}")
-                return self._snapshot
+                print(f"[PriceRepository] dropped late result of league {league!a}")
+                return None
             fresh = False
             for t, result in zip(types, results):
                 if ticket < self._applied.get(t, 0):
